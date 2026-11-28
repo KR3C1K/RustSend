@@ -25,7 +25,7 @@ use localsend::util::interface::InterfaceFilter;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use ksni::blocking::TrayMethods;
 use ksni::menu::StandardItem;
 use tokio::runtime::Runtime;
@@ -420,6 +420,10 @@ struct App {
     alias_edit: String,
     settings: Settings,
     files_to_send: Vec<PathBuf>,
+    send_progress: Arc<AtomicU64>,
+    send_total: u64,
+    receive_progress: Arc<AtomicU64>,
+    receive_total: u64,
     pending: Option<PendingRequest>,
     running: bool,
     exiting: bool,
@@ -467,6 +471,10 @@ impl App {
             alias_edit: settings.alias.clone(),
             settings,
             files_to_send: Vec::new(),
+            send_progress: Arc::new(AtomicU64::new(0)),
+            send_total: 0,
+            receive_progress: Arc::new(AtomicU64::new(0)),
+            receive_total: 0,
             pending: None,
             running: false,
             exiting: false,
@@ -733,11 +741,21 @@ impl App {
                     &session_id[..session_id.len().min(8)],
                     path.display()
                 ));
+                self.receive_total = file.size;
+                let receive_progress = Arc::new(AtomicU64::new(0));
+                self.receive_progress = receive_progress.clone();
+                let (progress_tx, mut progress_rx) = mpsc::channel::<u64>(8);
                 let (result_tx, result_rx) = oneshot::channel();
                 let _ = target_tx.send(FileUploadTarget::Path {
                     path: path.clone(),
                     result_tx,
-                    progress_tx: None,
+                    progress_tx: Some(progress_tx),
+                });
+                let progress_updater = receive_progress.clone();
+                self.rt.spawn(async move {
+                    while let Some(bytes) = progress_rx.recv().await {
+                        progress_updater.store(bytes, Ordering::Relaxed);
+                    }
                 });
                 let log_tx = self.log_tx.clone();
                 let path_for_log = path.clone();
@@ -839,6 +857,17 @@ impl App {
         });
     }
 
+    /// A click on a device card sends immediately: files if any are staged,
+    /// otherwise the text message.
+    fn send_to(&mut self, index: usize) {
+        self.selected = Some(index);
+        if self.files_to_send.is_empty() {
+            self.send_message();
+        } else {
+            self.send_files();
+        }
+    }
+
     /// Sends the selected files/directories (flattened to file paths) to the
     /// selected device using the v2 prepare-upload + upload flow.
     fn send_files(&mut self) {
@@ -859,6 +888,12 @@ impl App {
             self.log("Najpierw wybierz pliki");
             return;
         }
+        self.send_total = paths
+            .iter()
+            .filter_map(|path| std::fs::metadata(path).ok().map(|m| m.len()))
+            .sum();
+        self.send_progress = Arc::new(AtomicU64::new(0));
+        let progress = self.send_progress.clone();
         let log_tx = self.log_tx.clone();
         self.rt.spawn(async move {
             let client = match LsHttpClient::new(
@@ -926,8 +961,11 @@ impl App {
                 return;
             };
             let mut sent = 0usize;
+            let mut sent_bytes = 0u64;
             for (file_id, token) in response.files {
                 let Some(path) = sources.get(&file_id) else { continue };
+                let file_progress = progress.clone();
+                let base = sent_bytes;
                 match client
                     .upload(
                         ProtocolType::Https,
@@ -938,12 +976,16 @@ impl App {
                         &file_id,
                         &token,
                         FileContent::Path(path.clone()),
-                        |_| {},
+                        move |bytes| file_progress.store(base + bytes, Ordering::Relaxed),
                         CancellationToken::new(),
                     )
                     .await
                 {
-                    Ok(()) => sent += 1,
+                    Ok(()) => {
+                        sent += 1;
+                        sent_bytes += std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+                        progress.store(sent_bytes, Ordering::Relaxed);
+                    }
                     Err(err) => {
                         let _ = log_tx.send(format!("Błąd wysyłania {}: {err}", path.display()));
                     }
@@ -1458,6 +1500,17 @@ impl eframe::App for App {
                             "Każda przesyłka wymaga potwierdzenia"
                         },
                     ));
+                    if self.receive_total > 0 {
+                        ui.add_space(12.0);
+                        let fraction = (self.receive_progress.load(Ordering::Relaxed) as f32
+                            / self.receive_total as f32)
+                            .min(1.0);
+                        ui.add(
+                            egui::ProgressBar::new(fraction)
+                                .show_percentage()
+                                .desired_width(360.0),
+                        );
+                    }
                 });
 
                 if let Some(request) = &self.pending {
@@ -1534,13 +1587,32 @@ impl eframe::App for App {
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
                         ui.label(format!("{}: {}", tr(&lang, "Selected files", "Wybranych plików"), self.files_to_send.len()));
-                        if ui.button(tr(&lang, "Send files", "Wyślij pliki")).clicked() {
-                            self.send_files();
+                        if ui.button(tr(&lang, "Send to selected", "Wyślij do zaznaczonego")).clicked() {
+                            if let Some(index) = self.selected {
+                                self.send_to(index);
+                            } else {
+                                self.log(tr(
+                                    &lang,
+                                    "Click a device card to send",
+                                    "Kliknij kartę urządzenia, aby wysłać",
+                                ));
+                            }
                         }
                         if ui.button(tr(&lang, "Clear", "Wyczyść")).clicked() {
                             self.files_to_send.clear();
                         }
                     });
+                    if self.send_total > 0 {
+                        ui.add_space(8.0);
+                        let fraction = (self.send_progress.load(Ordering::Relaxed) as f32
+                            / self.send_total as f32)
+                            .min(1.0);
+                        ui.add(
+                            egui::ProgressBar::new(fraction)
+                                .show_percentage()
+                                .desired_width(400.0),
+                        );
+                    }
                 }
 
                 ui.add_space(14.0);
@@ -1576,7 +1648,8 @@ impl eframe::App for App {
                             "Brak urządzeń — upewnij się, że są w tej samej sieci.",
                         ));
                     }
-                    for (i, device) in self.devices.iter().enumerate() {
+                    let devices = self.devices.clone();
+                    for (i, device) in devices.iter().enumerate() {
                         let favorite = self.settings.favorites.contains(&device.fingerprint);
                         if self.settings.favorites_only && !favorite {
                             continue;
@@ -1619,8 +1692,8 @@ impl eframe::App for App {
                             egui::Sense::click(),
                         );
                         if click.clicked() {
-                            self.selected = Some(i);
-                            self.log(format!("Wybrano {}", device.alias));
+                            // A single click on a device sends right away.
+                            self.send_to(i);
                         }
                     }
                 });
@@ -1633,7 +1706,15 @@ impl eframe::App for App {
                         self.send_message();
                     }
                     if ui.button(tr(&lang, "Send", "Wyślij")).clicked() {
-                        self.send_message();
+                        if let Some(index) = self.selected {
+                            self.send_to(index);
+                        } else {
+                            self.log(tr(
+                                &lang,
+                                "Click a device card to send",
+                                "Kliknij kartę urządzenia, aby wysłać",
+                            ));
+                        }
                     }
                 });
                 ui.add_space(10.0);
