@@ -34,7 +34,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 use serde::{Deserialize, Serialize};
 
-const PORT: u16 = 53445;
+const PORT: u16 = 53317;
 
 /// Config directory for the persistent device identity. Existing files from
 /// the earlier prototype name are migrated once so the fingerprint is kept.
@@ -955,6 +955,13 @@ impl App {
 }
 
 fn main() -> eframe::Result<()> {
+    // Core diagnostics go to stderr; enable with RUST_LOG=info (or debug).
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
+        )
+        .try_init();
     let rt = Arc::new(Runtime::new().expect("tokio runtime"));
     let icon_color = Settings::load().icon_color;
     let options = eframe::NativeOptions {
