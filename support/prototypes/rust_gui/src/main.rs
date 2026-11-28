@@ -24,7 +24,7 @@ use localsend::multicast::{
 use localsend::util::interface::InterfaceFilter;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use ksni::blocking::TrayMethods;
 use ksni::menu::StandardItem;
@@ -59,13 +59,11 @@ fn config_dir() -> std::path::PathBuf {
 }
 
 /// The original LocalSend logo, embedded from the project's assets.
-const LOGO_256: &[u8] = include_bytes!("../../../../app/assets/img/logo-256.png");
-const LOGO_32: &[u8] = include_bytes!("../../../../app/assets/img/logo-32.png");
+const LOGO_256: &[u8] = include_bytes!("../assets/icon-256.png");
+const LOGO_32: &[u8] = include_bytes!("../assets/icon-32.png");
 
-fn app_icon() -> egui::IconData {
-    let image = image::load_from_memory(LOGO_256)
-        .expect("LocalSend logo")
-        .to_rgba8();
+fn app_icon(color: &str) -> egui::IconData {
+    let image = tint_icon(LOGO_256, color);
     egui::IconData {
         rgba: image.as_raw().clone(),
         width: image.width(),
@@ -73,10 +71,8 @@ fn app_icon() -> egui::IconData {
     }
 }
 
-fn tray_icon() -> ksni::Icon {
-    let image = image::load_from_memory(LOGO_32)
-        .expect("LocalSend tray logo")
-        .to_rgba8();
+fn tray_icon(color: &str) -> ksni::Icon {
+    let image = tint_icon(LOGO_32, color);
     let mut data = image.as_raw().clone();
     for pixel in data.chunks_exact_mut(4) {
         pixel.rotate_right(1); // RGBA -> ARGB (network byte order)
@@ -93,6 +89,7 @@ fn tray_icon() -> ksni::Icon {
 struct RustSendTray {
     show: Arc<AtomicBool>,
     quit: Arc<AtomicBool>,
+    color: Arc<Mutex<String>>,
 }
 
 impl ksni::Tray for RustSendTray {
@@ -105,7 +102,8 @@ impl ksni::Tray for RustSendTray {
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        vec![tray_icon()]
+        let color = self.color.lock().unwrap().clone();
+        vec![tray_icon(&color)]
     }
 
     fn tool_tip(&self) -> ksni::ToolTip {
@@ -158,6 +156,7 @@ struct Settings {
     favorites: Vec<String>,
     theme: String,
     color: String,
+    icon_color: String,
     language: String,
     animations: bool,
     minimize_to_tray: bool,
@@ -175,6 +174,7 @@ impl Default for Settings {
             favorites: Vec::new(),
             theme: "System".to_string(),
             color: "RustSend".to_string(),
+            icon_color: "LocalSend".to_string(),
             language: "System".to_string(),
             animations: false,
             minimize_to_tray: true,
@@ -371,10 +371,12 @@ enum Ready {
 fn build_tray(
     show: &Arc<AtomicBool>,
     quit: &Arc<AtomicBool>,
+    color: &Arc<Mutex<String>>,
 ) -> Option<ksni::blocking::Handle<RustSendTray>> {
     RustSendTray {
         show: show.clone(),
         quit: quit.clone(),
+        color: color.clone(),
     }
     .spawn()
     .ok()
@@ -409,6 +411,7 @@ struct App {
     show_requested: Arc<AtomicBool>,
     quit_requested: Arc<AtomicBool>,
     _tray: Option<ksni::blocking::Handle<RustSendTray>>,
+    icon_color: Arc<Mutex<String>>,
 }
 
 impl App {
@@ -418,9 +421,10 @@ impl App {
         let show_requested = Arc::new(AtomicBool::new(false));
         let quit_requested = Arc::new(AtomicBool::new(false));
         let settings = Settings::load();
+        let icon_color = Arc::new(Mutex::new(settings.icon_color.clone()));
         // No tray service when the feature is turned off.
         let tray = if settings.minimize_to_tray {
-            build_tray(&show_requested, &quit_requested)
+            build_tray(&show_requested, &quit_requested, &icon_color)
         } else {
             None
         };
@@ -451,6 +455,7 @@ impl App {
             show_requested,
             quit_requested,
             _tray: tray,
+            icon_color,
         };
         // Start the server and discovery immediately, without a manual click.
         app.start();
@@ -910,10 +915,11 @@ impl App {
 
 fn main() -> eframe::Result<()> {
     let rt = Arc::new(Runtime::new().expect("tokio runtime"));
+    let icon_color = Settings::load().icon_color;
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("RustSend")
-            .with_icon(std::sync::Arc::new(app_icon()))
+            .with_icon(Arc::new(app_icon(&icon_color)))
             .with_inner_size([900.0, 700.0]),
         ..Default::default()
     };
@@ -965,6 +971,32 @@ fn monitor_icon(ui: &mut egui::Ui) {
         ],
         stroke,
     );
+}
+
+/// Palette for the icon color setting.
+fn color_rgb(name: &str) -> (u8, u8, u8) {
+    match name {
+        "White" => (255, 255, 255),
+        "Blue" => (59, 130, 246),
+        "Red" => (239, 68, 68),
+        "Yellow" => (234, 179, 8),
+        "Green" => (34, 197, 94),
+        _ => (18, 165, 148), // LocalSend teal
+    }
+}
+
+fn tint_icon(bytes: &[u8], color: &str) -> image::RgbaImage {
+    let mut image = image::load_from_memory(bytes)
+        .expect("RustSend icon")
+        .to_rgba8();
+    let (r, g, b) = color_rgb(color);
+    for pixel in image.pixels_mut() {
+        let a = pixel[3] as u32;
+        pixel[0] = (r as u32 * a / 255) as u8;
+        pixel[1] = (g as u32 * a / 255) as u8;
+        pixel[2] = (b as u32 * a / 255) as u8;
+    }
+    image
 }
 
 /// Minimal i18n for the prototype UI.
@@ -1113,6 +1145,7 @@ impl eframe::App for App {
         let lang = self.settings.language.clone();
         let mut apply_alias = false;
         let mut lang_changed = false;
+        let mut icon_color_changed = false;
         ctx.request_repaint_after(std::time::Duration::from_millis(200));
 
         // Tray actions: show the window or terminate the application.
@@ -1459,6 +1492,33 @@ impl eframe::App for App {
                                     }
                                 });
                         });
+                        ui.horizontal(|ui| {
+                            ui.label(tr(&lang, "Icon color", "Kolor ikony"));
+                            ui.add_space((ui.available_width() - 130.0).max(0.0));
+                            egui::ComboBox::from_id_salt("icon_color")
+                                .selected_text(format!("{}   ▾", self.settings.icon_color))
+                                .show_ui(ui, |ui| {
+                                    for option in [
+                                        "LocalSend",
+                                        "White",
+                                        "Blue",
+                                        "Red",
+                                        "Yellow",
+                                        "Green",
+                                    ] {
+                                        if ui
+                                            .selectable_value(
+                                                &mut self.settings.icon_color,
+                                                option.to_string(),
+                                                option,
+                                            )
+                                            .clicked()
+                                        {
+                                            icon_color_changed = true;
+                                        }
+                                    }
+                                });
+                        });
                         if setting_row(ui, tr(&lang, "Minimize to tray", "Minimalizuj do trayu"), &mut self.settings.minimize_to_tray) {
                             self.settings.save();
                         }
@@ -1530,6 +1590,13 @@ impl eframe::App for App {
         }
         if lang_changed {
             self.settings.save();
+        }
+        if icon_color_changed {
+            self.settings.save();
+            *self.icon_color.lock().unwrap() = self.settings.icon_color.clone();
+            if let Some(handle) = &self._tray {
+                let _ = handle.update(|_| {});
+            }
         }
     }
 
