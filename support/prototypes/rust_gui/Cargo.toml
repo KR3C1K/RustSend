@@ -1,0 +1,26 @@
+[package]
+name = "rustsend"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "rustsend"
+path = "src/main.rs"
+
+# Standalone prototype: do not join the LocalSend workspace.
+[workspace]
+
+[dependencies]
+localsend = { path = "../../../packages/core", features = ["full"] }
+eframe = "0.37"
+tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
+anyhow = "1"
+uuid = { version = "1", features = ["v4"] }
+pem = "4"
+image = { version = "0.25", default-features = false, features = ["png"] }
+ksni = { version = "0.3", features = ["blocking"] }
+rfd = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+walkdir = "2"
