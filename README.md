@@ -32,6 +32,10 @@ Szczegóły w [`support/prototypes/rust_gui/README.md`](support/prototypes/rust_
 
 To prototyp, nie pełny odpowiednik aplikacji Flutter. **Przetestowane i działające**: odbiór z PIN-em, historia zapisanych plików, odbiór przez WWW (`WebMode::Upload`), konfigurowalny język i kolor ikony, paski postępu wysyłania i odbierania oraz wysyłanie jednym kliknięciem w kartę urządzenia. Nadal brakuje m.in. web send (wysyłania przez przeglądarkę), pełnego katalogu tłumaczeń i integracji mobilnych (Android SAF, iOS). Jądro protokołu w `packages/core` obsługuje znaczną część tych funkcji — brakuje warstwy interfejsu.
 
+## Współtwórcy
+
+Lista autorów forkku i podziękowania dla współtwórców projektu źródłowego: [`CONTRIBUTORS.md`](CONTRIBUTORS.md).
+
 ## Licencja
 
 Kod i zasoby pochodzące z LocalSend pozostają pod licencją upstreamu — zobacz [`LICENSE`](LICENSE). Kod RustSend dostarczany jest „jak jest", jako prototyp.
