@@ -425,6 +425,8 @@ struct App {
     quit_requested: Arc<AtomicBool>,
     _tray: Option<ksni::blocking::Handle<RustSendTray>>,
     icon_color: Arc<Mutex<String>>,
+    icon_texture: Option<egui::TextureHandle>,
+    icon_texture_color: Option<String>,
 }
 
 impl App {
@@ -470,6 +472,8 @@ impl App {
             quit_requested,
             _tray: tray,
             icon_color,
+            icon_texture: None,
+            icon_texture_color: None,
         };
         // Start the server and discovery immediately, without a manual click.
         app.start();
@@ -1176,6 +1180,22 @@ impl eframe::App for App {
         let mut lang_changed = false;
         let mut icon_color_changed = false;
         let mut server_settings_changed = false;
+
+        // Reload the sidebar icon when the configured color changes.
+        let current_color = self.settings.icon_color.clone();
+        if self.icon_texture.is_none()
+            || self.icon_texture_color.as_deref() != Some(current_color.as_str())
+        {
+            let image = tint_icon(LOGO_256, &current_color);
+            let color_image = egui::ColorImage::from_rgba_unmultiplied(
+                [image.width() as usize, image.height() as usize],
+                image.as_raw(),
+            );
+            let id = format!("rustsend-icon-{current_color}");
+            self.icon_texture = Some(ctx.load_texture(id, color_image, egui::TextureOptions::LINEAR));
+            self.icon_texture_color = Some(current_color.clone());
+        }
+
         ctx.request_repaint_after(std::time::Duration::from_millis(200));
 
         // Tray actions: show the window or terminate the application.
@@ -1270,11 +1290,19 @@ impl eframe::App for App {
             .default_size(250.0)
             .resizable(false)
             .show(ui, |ui| {
-            ui.add_space(26.0);
+            ui.add_space(18.0);
+            if let Some(texture) = &self.icon_texture {
+                ui.vertical_centered(|ui| {
+                    ui.add(
+                        egui::Image::new(texture).fit_to_exact_size(egui::vec2(86.0, 86.0)),
+                    );
+                    ui.add_space(8.0);
+                });
+            }
             ui.vertical_centered(|ui| {
                 ui.label(egui::RichText::new("RustSend").size(32.0).strong());
             });
-            ui.add_space(40.0);
+            ui.add_space(28.0);
             if nav_button(ui, "◉", tr(&lang, "Receive", "Odbierz"), self.page == Page::Receive) {
                 next_page = Page::Receive;
             }
