@@ -1606,8 +1606,14 @@ impl eframe::App for App {
                                     }
                                 });
                             });
-                        if card.response.clicked() {
+                        let click = ui.interact(
+                            card.response.rect,
+                            egui::Id::new(("device_card", device.fingerprint.clone())),
+                            egui::Sense::click(),
+                        );
+                        if click.clicked() {
                             self.selected = Some(i);
+                            self.log(format!("Wybrano {}", device.alias));
                         }
                     }
                 });
@@ -1625,7 +1631,10 @@ impl eframe::App for App {
                 });
                 ui.add_space(10.0);
                 ui.vertical_centered(|ui| {
-                    ui.hyperlink_to("Troubleshoot", "https://localsend.org/troubleshoot");
+                    ui.hyperlink_to(
+                        tr(&lang, "Troubleshoot", "Rozwiązywanie problemów"),
+                        "https://github.com/KR3C1K/RustSend/pulls",
+                    );
                     ui.label(tr(&lang, "Make sure the receiver is on the same Wi-Fi network.", "Upewnij się, że odbiorca jest w tej samej sieci Wi-Fi."));
                 });
 
