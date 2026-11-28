@@ -6,7 +6,7 @@ Główne źródła naszej wersji znajdują się w [`support/prototypes/rust_gui/
 
 ## Co dodaje RustSend
 
-- Interfejs GTK-owy oparty o `eframe`/`egui`, z układem wzorowanym na LocalSend: lewy pasek **Receive / Send / Settings**, karty wyboru plików i listę urządzeń w formie przycisków.
+- Interfejs oparty o `eframe`/`egui`, z układem wzorowanym na LocalSend: lewy pasek **Receive / Send / Settings**, karty wyboru plików i listę urządzeń w formie przycisków.
 - Serwer HTTPS protokołu v2 i multicast discovery uruchamiane automatycznie, wyłączane przy zakończeniu aplikacji.
 - **Stały fingerprint** — certyfikat i klucz zapisywane w `~/.config/rustsend/identity.pem`.
 - **Ustawienia** zapisywane w `~/.config/rustsend/settings.json`: nazwa urządzenia, folder odbioru z wyborem przez selektor, Quick Save, PIN, język (English / Polski / System), motyw i zachowanie trayu.
