@@ -1045,7 +1045,64 @@ fn tr(lang: &str, en: &'static str, pl: &'static str) -> &'static str {
     if lang == "Polski" { pl } else { en }
 }
 
-fn nav_button(ui: &mut egui::Ui, icon: &str, label: &str, selected: bool) -> bool {
+/// Dashed square outline in the RustSend icon style.
+fn dashed_rect(painter: &egui::Painter, rect: egui::Rect, stroke: egui::Stroke, dash: f32, gap: f32) {
+    let edges = [
+        (
+            egui::pos2(rect.left(), rect.top()),
+            egui::pos2(rect.right(), rect.top()),
+            true,
+        ),
+        (
+            egui::pos2(rect.left(), rect.bottom()),
+            egui::pos2(rect.right(), rect.bottom()),
+            true,
+        ),
+        (
+            egui::pos2(rect.left(), rect.top()),
+            egui::pos2(rect.left(), rect.bottom()),
+            false,
+        ),
+        (
+            egui::pos2(rect.right(), rect.top()),
+            egui::pos2(rect.right(), rect.bottom()),
+            false,
+        ),
+    ];
+    for (start, end, horizontal) in edges {
+        let mut p = if horizontal { start.x } else { start.y };
+        let end_value = if horizontal { end.x } else { end.y };
+        while p < end_value {
+            let e = (p + dash).min(end_value);
+            let (a, b) = if horizontal {
+                (egui::pos2(p, start.y), egui::pos2(e, start.y))
+            } else {
+                (egui::pos2(start.x, p), egui::pos2(start.x, e))
+            };
+            painter.line_segment([a, b], stroke);
+            p += dash + gap;
+        }
+    }
+}
+
+/// The RustSend mark: dashed square around a filled rounded square.
+fn rustsend_mark(painter: &egui::Painter, center: egui::Pos2, outer: f32, color: egui::Color32) {
+    let stroke = egui::Stroke::new(2.0, color);
+    let outer_rect = egui::Rect::from_center_size(center, egui::vec2(outer, outer));
+    dashed_rect(painter, outer_rect, stroke, outer * 0.11, outer * 0.07);
+    let inner = outer * 0.58;
+    let inner_rect = egui::Rect::from_center_size(center, egui::vec2(inner, inner));
+    painter.add(egui::Shape::rect_filled(inner_rect, inner * 0.16, color));
+}
+
+#[derive(Clone, Copy)]
+enum NavIcon {
+    Receive,
+    Send,
+    Settings,
+}
+
+fn nav_button(ui: &mut egui::Ui, icon: NavIcon, label: &str, selected: bool, color: egui::Color32) -> bool {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(190.0, 42.0), egui::Sense::click());
     if selected || response.hovered() {
         ui.painter().add(egui::Shape::rect_filled(
@@ -1054,10 +1111,33 @@ fn nav_button(ui: &mut egui::Ui, icon: &str, label: &str, selected: bool) -> boo
             egui::Color32::from_rgb(45, 62, 60),
         ));
     }
+    let mark_center = egui::pos2(rect.left() + 17.0, rect.center().y);
+    rustsend_mark(ui.painter(), mark_center, 18.0, color);
+    // Tiny modifier inside the mark so the three pages stay distinguishable.
+    match icon {
+        NavIcon::Receive => {}
+        NavIcon::Send => {
+            ui.painter().line_segment(
+                [
+                    egui::pos2(mark_center.x - 3.0, mark_center.y + 3.0),
+                    egui::pos2(mark_center.x + 3.0, mark_center.y),
+                ],
+                egui::Stroke::new(1.5, egui::Color32::from_rgb(24, 34, 34)),
+            );
+        }
+        NavIcon::Settings => {
+            ui.painter().rect_stroke(
+                egui::Rect::from_center_size(mark_center, egui::vec2(5.0, 5.0)),
+                1.0,
+                egui::Stroke::new(1.5, egui::Color32::from_rgb(24, 34, 34)),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
     ui.painter().text(
-        rect.left_center() + egui::vec2(14.0, 0.0),
+        rect.left_center() + egui::vec2(36.0, 0.0),
         egui::Align2::LEFT_CENTER,
-        format!("{icon}    {label}"),
+        label,
         egui::FontId::proportional(18.0),
         ui.visuals().text_color(),
     );
@@ -1191,6 +1271,8 @@ impl eframe::App for App {
 
         // Reload the sidebar icon when the configured color changes.
         let current_color = self.settings.icon_color.clone();
+        let (mr, mg, mb) = color_rgb(&current_color);
+        let mark_color = egui::Color32::from_rgb(mr, mg, mb);
         if self.icon_texture.is_none()
             || self.icon_texture_color.as_deref() != Some(current_color.as_str())
         {
@@ -1311,13 +1393,13 @@ impl eframe::App for App {
                 ui.label(egui::RichText::new("RustSend").size(32.0).strong());
             });
             ui.add_space(28.0);
-            if nav_button(ui, "◉", tr(&lang, "Receive", "Odbierz"), self.page == Page::Receive) {
+            if nav_button(ui, NavIcon::Receive, tr(&lang, "Receive", "Odbierz"), self.page == Page::Receive, mark_color) {
                 next_page = Page::Receive;
             }
-            if nav_button(ui, "➤", tr(&lang, "Send", "Wyślij"), self.page == Page::Send) {
+            if nav_button(ui, NavIcon::Send, tr(&lang, "Send", "Wyślij"), self.page == Page::Send, mark_color) {
                 next_page = Page::Send;
             }
-            if nav_button(ui, "⚙", tr(&lang, "Settings", "Ustawienia"), self.page == Page::Settings) {
+            if nav_button(ui, NavIcon::Settings, tr(&lang, "Settings", "Ustawienia"), self.page == Page::Settings, mark_color) {
                 next_page = Page::Settings;
             }
             ui.add_space(ui.available_height() - 30.0);
@@ -1335,14 +1417,9 @@ impl eframe::App for App {
                 ui.add_space(40.0);
                 ui.vertical_centered(|ui| {
                     let painter = ui.painter();
-                    let center = egui::pos2(ui.max_rect().center().x, ui.cursor().top() + 78.0);
-                    painter.circle_filled(center, 70.0, egui::Color32::from_rgb(79, 209, 181));
-                    painter.circle_stroke(
-                        center,
-                        90.0,
-                        egui::Stroke::new(5.0, egui::Color32::from_rgb(79, 209, 181)),
-                    );
-                    ui.add_space(170.0);
+                    let center = egui::pos2(ui.max_rect().center().x, ui.cursor().top() + 95.0);
+                    rustsend_mark(painter, center, 190.0, mark_color);
+                    ui.add_space(190.0);
                     ui.label(egui::RichText::new(&self.settings.alias).size(34.0).strong());
                     ui.add_space(4.0);
                     let fp = self
