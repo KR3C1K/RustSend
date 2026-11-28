@@ -31,9 +31,11 @@ portal.
 - Receiving with Accept/Decline or automatic Quick Save, saving to the chosen
   folder.
 - Favorites (heart) on discovered devices.
-- Native system tray via `ksni` (StatusNotifierItem), using the original
-  LocalSend logo. "Minimize to tray" controls whether closing the window hides
-  it to the tray or quits the application.
+- Native system tray via `ksni` (StatusNotifierItem), using a square icon
+  inspired by the original LocalSend logo; the icon color is configurable.
+  "Minimize to tray" controls whether closing the window hides it to the tray
+  or quits the application.
+- Optional receive PIN, receive history and web upload mode.
 
 ## Configuration
 

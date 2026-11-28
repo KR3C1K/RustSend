@@ -13,7 +13,7 @@ use localsend::http::dto::{PrepareUploadRequestDto, RegisterDto};
 use localsend::http::dto_v2::{PrepareUploadRequestDtoV2, RegisterDtoV2};
 use localsend::http::server::common::save::FileUploadTarget;
 use localsend::http::server::v2::{PrepareUploadDecisionV2, ServerEventV2};
-use localsend::http::server::web::WebConfig;
+use localsend::http::server::web::{WebConfig, WebMode};
 use localsend::http::server::{ServerConfigV2, ServerHandle, TlsConfig, start_with_port};
 use localsend::http::state::ClientInfo;
 use localsend::model::discovery::{DeviceType, ProtocolType, PROTOCOL_VERSION_V2};
@@ -151,6 +151,8 @@ struct Settings {
     save_dir: String,
     quick_save: bool,
     require_pin: bool,
+    pin: String,
+    web_receive: bool,
     auto_finish: bool,
     save_history: bool,
     favorites: Vec<String>,
@@ -160,6 +162,13 @@ struct Settings {
     language: String,
     animations: bool,
     minimize_to_tray: bool,
+    history: Vec<HistoryEntry>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct HistoryEntry {
+    name: String,
+    time: String,
 }
 
 impl Default for Settings {
@@ -169,6 +178,8 @@ impl Default for Settings {
             save_dir: "/tmp/localsend-rust-gui-received".to_string(),
             quick_save: false,
             require_pin: false,
+            pin: "1234".to_string(),
+            web_receive: false,
             auto_finish: false,
             save_history: true,
             favorites: Vec::new(),
@@ -178,6 +189,7 @@ impl Default for Settings {
             language: "System".to_string(),
             animations: false,
             minimize_to_tray: true,
+            history: Vec::new(),
         }
     }
 }
@@ -407,6 +419,7 @@ struct App {
     files_to_send: Vec<PathBuf>,
     pending: Option<PendingRequest>,
     running: bool,
+    exiting: bool,
     page: Page,
     show_requested: Arc<AtomicBool>,
     quit_requested: Arc<AtomicBool>,
@@ -451,6 +464,7 @@ impl App {
             files_to_send: Vec::new(),
             pending: None,
             running: false,
+            exiting: false,
             page: Page::Send,
             show_requested,
             quit_requested,
@@ -505,6 +519,16 @@ impl App {
         let control_tx = self.control_tx.clone();
         let log_tx = self.log_tx.clone();
         let alias = self.settings.alias.clone();
+        let pin = if self.settings.require_pin {
+            Some(self.settings.pin.clone())
+        } else {
+            None
+        };
+        let web_mode = if self.settings.web_receive {
+            WebMode::Upload
+        } else {
+            WebMode::Disabled
+        };
         self.rt.spawn(async move {
             let identity = match load_identity(alias) {
                 Ok(identity) => Arc::new(identity),
@@ -520,11 +544,14 @@ impl App {
                 identity.client_info(),
                 None,
                 Some(ServerConfigV2 {
-                    pin: None,
+                    pin,
                     verify_checksums: true,
                     event_tx,
                 }),
-                WebConfig::default(),
+                WebConfig {
+                    mode: web_mode,
+                    ..Default::default()
+                },
                 server_stop_rx,
             )
             .await
@@ -702,9 +729,11 @@ impl App {
                 });
                 let log_tx = self.log_tx.clone();
                 let path_for_log = path.clone();
+                let file_name = file.file_name.clone();
                 self.rt.spawn(async move {
                     match result_rx.await {
                         Ok(Ok(())) => {
+                            let _ = log_tx.send(format!("__history__:{file_name}"));
                             let _ = log_tx.send(format!("Zapisano: {}", path_for_log.display()));
                         }
                         Ok(Err(err)) => {
@@ -1146,23 +1175,45 @@ impl eframe::App for App {
         let mut apply_alias = false;
         let mut lang_changed = false;
         let mut icon_color_changed = false;
+        let mut server_settings_changed = false;
         ctx.request_repaint_after(std::time::Duration::from_millis(200));
 
         // Tray actions: show the window or terminate the application.
         if self.show_requested.swap(false, Ordering::Relaxed) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         }
-        if self.quit_requested.load(Ordering::Relaxed) {
+        if self.quit_requested.swap(false, Ordering::Relaxed) {
+            // A quit from the tray must not be intercepted as "minimize".
+            self.exiting = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         // "Minimize to tray" decides what the window close button does.
-        if ctx.input(|i| i.viewport().close_requested()) && self.settings.minimize_to_tray {
+        if ctx.input(|i| i.viewport().close_requested())
+            && self.settings.minimize_to_tray
+            && !self.exiting
+        {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
         // With the option off, the close proceeds and `on_exit` stops the server.
 
         while let Ok(line) = self.log_rx.try_recv() {
+            if let Some(name) = line.strip_prefix("__history__:") {
+                let secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
+                self.settings.history.insert(
+                    0,
+                    HistoryEntry {
+                        name: name.to_string(),
+                        time: secs.to_string(),
+                    },
+                );
+                self.settings.history.truncate(50);
+                self.settings.save();
+                continue;
+            }
             self.log_lines.push(line);
         }
         if self.log_lines.len() > 200 {
@@ -1314,6 +1365,15 @@ impl eframe::App for App {
                                 }
                             });
                         });
+                }
+                if self.settings.save_history && !self.settings.history.is_empty() {
+                    ui.add_space(20.0);
+                    ui.label(egui::RichText::new(tr(&lang, "History", "Historia")).size(18.0).strong());
+                    egui::ScrollArea::vertical().max_height(140.0).show(ui, |ui| {
+                        for entry in self.settings.history.iter().take(20) {
+                            ui.label(format!("{}  ·  {}", entry.time, entry.name));
+                        }
+                    });
                 }
             }
 
@@ -1539,6 +1599,18 @@ impl eframe::App for App {
                         }
                         if setting_row(ui, tr(&lang, "Require PIN", "Wymagaj PIN"), &mut self.settings.require_pin) {
                             self.settings.save();
+                            server_settings_changed = true;
+                        }
+                        ui.horizontal(|ui| {
+                            ui.label(tr(&lang, "PIN", "PIN"));
+                            if ui.text_edit_singleline(&mut self.settings.pin).changed() {
+                                self.settings.save();
+                                server_settings_changed = true;
+                            }
+                        });
+                        if setting_row(ui, tr(&lang, "Web receive", "Odbiór przez WWW"), &mut self.settings.web_receive) {
+                            self.settings.save();
+                            server_settings_changed = true;
                         }
                         if setting_row(ui, tr(&lang, "Auto Finish", "Auto zakończenie"), &mut self.settings.auto_finish) {
                             self.settings.save();
@@ -1597,6 +1669,11 @@ impl eframe::App for App {
             if let Some(handle) = &self._tray {
                 let _ = handle.update(|_| {});
             }
+        }
+        if server_settings_changed && self.running {
+            self.shutdown();
+            self.start();
+            self.log(tr(&lang, "Server restarted", "Serwer zrestartowany"));
         }
     }
 

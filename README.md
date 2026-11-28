@@ -12,7 +12,8 @@ Główne źródła naszej wersji znajdują się w [`support/prototypes/rust_gui/
 - **Ustawienia** zapisywane w `~/.config/rustsend/settings.json`: nazwa urządzenia, folder odbioru z wyborem przez selektor, Quick Save, PIN, język (English / Polski / System), motyw i zachowanie trayu.
 - **Quick Save**: po włączeniu pliki zapisują się automatycznie, po wyłączeniu każda przesyłka wymaga potwierdzenia Akceptuj / Odrzuć.
 - Wysyłanie tekstu oraz plików i folderów (prepare-upload + upload), odbiór z zapisem do wybranego katalogu, ulubione urządzenia.
-- Ikona okna i trayu wzorowana na oryginalnym logo LocalSend.
+- Ikona okna i trayu wzorowana na oryginalnym logo LocalSend (kwadrat z przerywanym konturem), z wyborem koloru w ustawieniach.
+- PIN wymagany przy odbiorze (z restartem serwera po zmianie), historia odebranych plików oraz odbiór przez WWW (`WebMode::Upload`).
 - Natywny tray KDE/StatusNotifier przez `ksni` z opcją minimalizacji do trayu.
 
 ## Budowa i uruchomienie
@@ -29,7 +30,7 @@ Szczegóły w [`support/prototypes/rust_gui/README.md`](support/prototypes/rust_
 
 ## Czego jeszcze nie ma
 
-To prototyp, nie pełny odpowiednik aplikacji Flutter. Brakuje m.in. web send/receive, pełnej historii odbioru, egzekwowania PIN-u po stronie serwera, pełnego i18n oraz integracji mobilnych (Android SAF, iOS). Jądro protokołu w `packages/core` obsługuje znaczną część tych funkcji — brakuje warstwy interfejsu.
+To prototyp, nie pełny odpowiednik aplikacji Flutter. Działa już odbiór z PIN-em, historia zapisanych plików, odbiór przez WWW (`WebMode::Upload`) oraz konfigurowalny język i kolor ikony. Brakuje jeszcze m.in. web send (wysyłania przez przeglądarkę), pełnego i18n z katalogiem tłumaczeń i integracji mobilnych (Android SAF, iOS). Jądro protokołu w `packages/core` obsługuje znaczną część tych funkcji — brakuje warstwy interfejsu.
 
 ## Licencja
 
