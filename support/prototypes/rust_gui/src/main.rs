@@ -156,6 +156,7 @@ struct Settings {
     auto_finish: bool,
     save_history: bool,
     favorites: Vec<String>,
+    favorites_only: bool,
     theme: String,
     color: String,
     icon_color: String,
@@ -183,6 +184,7 @@ impl Default for Settings {
             auto_finish: false,
             save_history: true,
             favorites: Vec::new(),
+            favorites_only: false,
             theme: "System".to_string(),
             color: "RustSend".to_string(),
             icon_color: "LocalSend".to_string(),
@@ -338,6 +340,7 @@ struct DeviceRow {
     port: u16,
     protocol: ProtocolType,
     fingerprint: String,
+    model: Option<String>,
 }
 
 impl DeviceRow {
@@ -662,6 +665,7 @@ impl App {
                 port: http.port,
                 protocol: http.protocol.clone(),
                 fingerprint: device.device.fingerprint.clone(),
+                model: device.device.device_model.clone(),
             });
         }
         self.devices = rows;
@@ -680,10 +684,14 @@ impl App {
                 info,
                 files,
                 decision_tx,
+                sender_fingerprint,
                 ..
             } => {
                 let accepted: HashSet<String> = files.keys().cloned().collect();
-                if self.settings.quick_save {
+                let trusted = sender_fingerprint
+                    .as_ref()
+                    .is_some_and(|fp| self.settings.favorites.contains(fp));
+                if self.settings.quick_save || trusted {
                     self.log(format!(
                         "Przesyłka od {} ({} plików) — Quick Save",
                         info.alias,
@@ -1454,7 +1462,8 @@ impl eframe::App for App {
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(tr(&lang, "Nearby devices", "Pobliskie urządzenia")).size(20.0).strong());
-                    if ui.button("↻").clicked() {
+                    let announce = ui.button("↻").clicked() || ui.button("◎").clicked();
+                    if announce {
                         let discovery = self.discovery.clone();
                         let log_tx = self.log_tx.clone();
                         let announcement_text =
@@ -1465,6 +1474,13 @@ impl eframe::App for App {
                                 let _ = log_tx.send(announcement_text);
                             });
                         }
+                    }
+                    if ui.button(if self.settings.favorites_only { "♥" } else { "♡" }).clicked() {
+                        self.settings.favorites_only = !self.settings.favorites_only;
+                        self.settings.save();
+                    }
+                    if ui.button("⚙").clicked() {
+                        next_page = Page::Settings;
                     }
                 });
                 ui.add_space(4.0);
@@ -1478,6 +1494,9 @@ impl eframe::App for App {
                     }
                     for (i, device) in self.devices.iter().enumerate() {
                         let favorite = self.settings.favorites.contains(&device.fingerprint);
+                        if self.settings.favorites_only && !favorite {
+                            continue;
+                        }
                         let card = egui::Frame::new()
                             .fill(if self.selected == Some(i) {
                                 egui::Color32::from_rgb(60, 100, 94)
@@ -1493,6 +1512,9 @@ impl eframe::App for App {
                                         ui.label(egui::RichText::new(&device.alias).size(17.0).strong());
                                         ui.horizontal(|ui| {
                                             ui.label(format!("#{}", device.fingerprint.chars().take(4).collect::<String>()));
+                                            if let Some(model) = &device.model {
+                                                ui.label(model);
+                                            }
                                             ui.label(format!("[{}]", device.protocol_str()));
                                         });
                                     });
